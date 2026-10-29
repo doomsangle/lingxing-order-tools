@@ -66,11 +66,27 @@ def clean_config() -> dict:
         "api_base_url": "",
         "api_token": "",
         "api_update_path": "/orders/status",
-        "request_timeout_sec": 30.0,
+        "request_timeout_sec": 60.0,
         "batch_delay_sec": 0.5,
         "last_excel_path": "",
         "output_excel_path": "",
     }
+
+
+def strip_bom() -> None:
+    """去掉 .py 文件头部的单个/重复 UTF-8 BOM（编辑器保存时可能重复添加，会导致语法错误）。"""
+    bom = b"\xef\xbb\xbf"
+    for f in ROOT.rglob("*.py"):
+        rel = f.relative_to(ROOT)
+        if any(part in ("build", "dist", "venv", "__pycache__") for part in rel.parts):
+            continue
+        if rel.parts and rel.parts[0].startswith("Order Search Sys-"):
+            continue
+        data = f.read_bytes()
+        if not data.startswith(bom):
+            continue
+        f.write_bytes(data[len(bom):].lstrip(bom))
+        print(f"  已清理 BOM: {rel}")
 
 
 def syntax_check() -> None:
@@ -78,6 +94,7 @@ def syntax_check() -> None:
     import py_compile
 
     print("[0/4] 语法预检 ...")
+    strip_bom()
     for f in ROOT.rglob("*.py"):
         rel = f.relative_to(ROOT)
         if any(part in ("build", "dist", "venv", "__pycache__") for part in rel.parts):

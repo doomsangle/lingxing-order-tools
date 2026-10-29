@@ -96,7 +96,7 @@ class AppSettings:
     api_update_path: str = "/orders/status"
 
     # ========== 运行参数 ==========
-    request_timeout_sec: float = 30.0
+    request_timeout_sec: float = 60.0
     batch_delay_sec: float = 0.5
 
     # ========== 最近使用 ==========
@@ -115,9 +115,9 @@ class AppSettings:
                 # 旧版本默认批量 20，残留配置会覆盖新默认值 → 迁移到 100
                 if raw.get("lingxing_batch_size") == 20:
                     s.lingxing_batch_size = 100
-                # 旧请求超时 15 秒 → 迁移到 30 秒
-                if raw.get("request_timeout_sec") == 15.0:
-                    s.request_timeout_sec = 30.0
+                # 旧请求超时 15 / 30 秒 → 迁移到 60 秒
+                if raw.get("request_timeout_sec") in (15.0, 30.0):
+                    s.request_timeout_sec = 60.0
                 # lingxing_order_url 之前被误写为浏览器页面 URL 或 amzrover → 迁移到 amzvideohelper
                 old = raw.get("lingxing_order_url", "")
                 if "erp/orderList" in old or old.startswith("https://erp.lingxing.com") or "amzrover" in old:
