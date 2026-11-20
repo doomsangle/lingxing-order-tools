@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -33,23 +34,60 @@ class LingxingOrder:
 # ----------------------------------------------------------------------
 def parse_lingxing_headers(text: str) -> dict:
     """
-    解析从浏览器 DevTools 复制的原始 Request Headers 文本。
+    解析领星 OrderList 请求的 Request Headers。
 
-    支持：
-    - 请求行（POST /path HTTP/1.1）→ 与 Host 拼出完整 API URL
-    - 任意空行分隔
-    - 值里的反引号自动去除
-    - 大小写不敏感
+    支持两种粘贴格式：
+      1) JSON（默认）：{"auth-token": "...", "X-AK-Company-Id": "...", ...}
+         也兼容 {"url": "...", "headers": {...}} 的嵌套形态；键名的下划线/大小写自动归一化
+      2) 浏览器 F12 原文（含 POST 请求行 / Host），作为兜底
 
     :raises ValueError: 未找到 auth-token
     :returns: {api_url, auth_token, company_id, uid, zid, env_key, version}
     """
+    text = text.strip().replace("`", "")
+    if not text:
+        raise ValueError("粘贴内容为空")
+
+    # ---------- 方式 1：JSON ----------
+    if text.startswith("{"):
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"JSON 格式错误：{exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError("JSON 顶层必须是对象 {…}")
+
+        api_url = str(data.get("url") or data.get("api_url") or "").strip()
+        nested = data.get("headers")
+        raw_headers = nested if isinstance(nested, dict) else data
+        headers = {}
+        for k, v in raw_headers.items():
+            if v is None or v == "":
+                continue
+            key = str(k).strip().lower().replace("_", "-")
+            headers[key] = str(v).strip()
+
+        auth = headers.get("auth-token", "")
+        if not auth:
+            raise ValueError(
+                "JSON 中未找到 auth-token，请确认包含 \"auth-token\" 字段（或 \"auth_token\"）")
+        return {
+            "api_url": api_url,
+            "auth_token": auth,
+            "company_id": headers.get("x-ak-company-id", ""),
+            "uid": headers.get("x-ak-uid", ""),
+            "zid": headers.get("x-ak-zid", ""),
+            "env_key": headers.get("x-ak-env-key", ""),
+            "version": headers.get("x-ak-version", ""),
+        }
+
+    # ---------- 方式 2：F12 原文 ----------
     headers: dict[str, str] = {}
     request_line = ""
     methods = ("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD")
 
     for raw in text.splitlines():
-        line = raw.strip().replace("`", "")
+        line = raw.strip()
         if not line:
             continue
         upper = line.upper()
@@ -63,7 +101,7 @@ def parse_lingxing_headers(text: str) -> dict:
 
     auth = headers.get("auth-token", "")
     if not auth:
-        raise ValueError("未找到 auth-token，请确认粘贴的是 OrderList 请求的 Request Headers。")
+        raise ValueError("未找到 auth-token，请粘贴 JSON 格式的请求头（含 auth-token 字段）。")
 
     api_url = ""
     if request_line and "host" in headers:

@@ -93,8 +93,8 @@ class ConfigPage(QWidget):
         im_row = QHBoxLayout()
         im_row.addWidget(QLabel("输入方式:"))
         self.api_input_mode = QComboBox()
+        self.api_input_mode.addItem("📋 快捷粘贴 JSON（推荐）", "quick")
         self.api_input_mode.addItem("⌨ 手动填写（逐项输入）", "manual")
-        self.api_input_mode.addItem("📋 快速粘贴 Headers（自动解析，推荐）", "quick")
         self.api_input_mode.currentIndexChanged.connect(self._on_api_input_mode_changed)
         im_row.addWidget(self.api_input_mode, 1)
         api_outer.addLayout(im_row)
@@ -146,16 +146,20 @@ class ConfigPage(QWidget):
         qv = QVBoxLayout(self.api_quick_widget)
         qv.setContentsMargins(0, 0, 0, 0)
         qv.addWidget(QLabel(
-            "把浏览器 F12 → Network → OrderList 请求的 Request Headers\n"
-            "（含 POST 请求行整段）原样粘贴到下面，点【解析并填充】："
+            "把领星 OrderList 请求头以 JSON 格式粘贴到下面，点【解析并填充】：\n"
+            "{\"auth-token\": \"...\", \"X-AK-Company-Id\": \"...\", \"X-AK-Uid\": \"...\", "
+            "\"X-AK-Zid\": \"...\", \"X-AK-ENV-KEY\": \"SAAS-12\", \"X-AK-Version\": \"...\"}"
         ))
         self.api_paste_edit = QPlainTextEdit()
         self.api_paste_edit.setPlaceholderText(
-            "POST /amz-order/api/order/OrderList HTTP/1.1\n"
-            "Host: gw.lingxingerp.com\n"
-            "auth-token: 671aRdLAQgnHCfGx+...\n"
-            "X-AK-Company-Id: 90136227748491776\n"
-            "..."
+            '{\n'
+            '  "auth-token": "671aRdLAQgnHCfGx+...",\n'
+            '  "X-AK-Company-Id": "90136227748491776",\n'
+            '  "X-AK-Uid": "123456",\n'
+            '  "X-AK-Zid": "789012",\n'
+            '  "X-AK-ENV-KEY": "SAAS-12",\n'
+            '  "X-AK-Version": "3.9.3.3.0.040"\n'
+            '}'
         )
         self.api_paste_edit.setMaximumHeight(160)
         qv.addWidget(self.api_paste_edit)
