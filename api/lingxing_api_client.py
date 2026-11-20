@@ -1,12 +1,9 @@
 """
-领星 ERP 订单查询 API 客户端。
+领星 ERP 订单查询 API 客户端（直连领星原始接口）。
 
-通过 amzvideohelper 平台包装接口查询（服务端持有领星凭证，客户端只需 API Key）：
-  订单查询：POST https://amzvideohelper.top/api/erp/lingxing/order/list
-  连通测试：POST https://amzvideohelper.top/api/erp/lingxing/test
-鉴权：Authorization: Bearer <API Key>
-order/list 请求体完全照搬领星原始接口，响应原样透传：
-  {code:1, data:{data:[{amazonOrderId, orderStatus, ...}]}, success:true}
+接口：POST https://gw.lingxingerp.com/amz-order/api/order/OrderList
+鉴权：浏览器 F12 抓包得到的 auth-token / X-AK-* 请求头，在【配置】页填写
+响应：{code:1, data:{data:[{amazonOrderId, orderStatus, orderTotalAmount, slist:[...]}]}, success:true}
 """
 from __future__ import annotations
 
@@ -33,6 +30,58 @@ class LingxingOrder:
     raw: dict | None = None
 
 
+# ----------------------------------------------------------------------
+def parse_lingxing_headers(text: str) -> dict:
+    """
+    解析从浏览器 DevTools 复制的原始 Request Headers 文本。
+
+    支持：
+    - 请求行（POST /path HTTP/1.1）→ 与 Host 拼出完整 API URL
+    - 任意空行分隔
+    - 值里的反引号自动去除
+    - 大小写不敏感
+
+    :raises ValueError: 未找到 auth-token
+    :returns: {api_url, auth_token, company_id, uid, zid, env_key, version}
+    """
+    headers: dict[str, str] = {}
+    request_line = ""
+    methods = ("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD")
+
+    for raw in text.splitlines():
+        line = raw.strip().replace("`", "")
+        if not line:
+            continue
+        upper = line.upper()
+        first = upper.split(" ", 1)[0]
+        if first in methods and " HTTP/" in upper:
+            request_line = line
+            continue
+        if ":" in line:
+            k, _, v = line.partition(":")
+            headers[k.strip().lower()] = v.strip()
+
+    auth = headers.get("auth-token", "")
+    if not auth:
+        raise ValueError("未找到 auth-token，请确认粘贴的是 OrderList 请求的 Request Headers。")
+
+    api_url = ""
+    if request_line and "host" in headers:
+        parts = request_line.split()
+        if len(parts) >= 2:
+            api_url = f"https://{headers['host']}{parts[1]}"
+
+    return {
+        "api_url": api_url,
+        "auth_token": auth,
+        "company_id": headers.get("x-ak-company-id", ""),
+        "uid": headers.get("x-ak-uid", ""),
+        "zid": headers.get("x-ak-zid", ""),
+        "env_key": headers.get("x-ak-env-key", ""),
+        "version": headers.get("x-ak-version", ""),
+    }
+
+
 class LingxingApiClient:
     """领星 ERP 订单查询客户端，支持批量查询。"""
 
@@ -42,14 +91,21 @@ class LingxingApiClient:
 
     # ------------------------------------------------------------------
     def _build_headers(self) -> dict:
-        """构建 amzvideohelper 接口请求头（Bearer API Key 鉴权）。"""
+        """构建领星原始接口请求头（auth-token + X-AK-* 系列）。"""
         s = self.settings
-        if not s.lingxing_api_key:
-            raise LingxingApiError("未配置 amzvideohelper API Key。")
-        return {
-            "Authorization": f"Bearer {s.lingxing_api_key}",
+        if not s.lingxing_auth_token:
+            raise LingxingApiError("未配置 auth-token，请在【配置】页填写或粘贴 Request Headers。")
+        headers = {
             "Content-Type": "application/json",
+            "auth-token": s.lingxing_auth_token,
+            "X-AK-Company-Id": s.lingxing_company_id,
+            "X-AK-ENV-KEY": s.lingxing_env_key,
+            "X-AK-Uid": s.lingxing_uid,
+            "X-AK-Zid": s.lingxing_zid,
+            "X-AK-Version": s.lingxing_version,
+            "AK-Client-Type": "web",
         }
+        return {k: v for k, v in headers.items() if v}
 
     def _build_body(self, order_ids: list[str], order_status: str = "") -> dict:
         """构建请求体。order_status 非空时加入筛选（如 "Canceled,Pending"）。"""
@@ -71,39 +127,47 @@ class LingxingApiClient:
             body["orderStatus"] = order_status
         return body
 
-    # ------------------------------------------------------------------
-    def test_connection(self) -> str:
-        """
-        测试 amzvideohelper 接口连通性（同时验证服务端领星凭证是否可用）。
-        :returns: 成功消息
-        :raises LingxingApiError: 失败原因
-        """
-        url = self.settings.lingxing_test_url
+    def _post(self, body: dict) -> dict:
+        """向领星原始接口发起请求并返回解析后的 JSON。"""
+        url = self.settings.lingxing_order_url
         headers = self._build_headers()
         try:
             resp = requests.post(
                 url,
+                json=body,
                 headers=headers,
                 timeout=self.settings.request_timeout_sec,
             )
             resp.raise_for_status()
-            data = resp.json()
+            return resp.json()
         except requests.RequestException as exc:
             raise LingxingApiError(self._explain_http_error(exc)) from exc
         except ValueError as exc:
-            raise LingxingApiError(f"返回非 JSON: {exc}") from exc
+            raise LingxingApiError(f"返回非 JSON（可能 auth-token 已失效）: {exc}") from exc
 
-        if data.get("ok"):
-            return f"连接成功 ✓  {data.get('message') or data.get('msg', '')}"
-        msg = data.get("message") or data.get("msg") or "未知错误"
-        raise LingxingApiError(f"连接失败: {msg}")
+    # ------------------------------------------------------------------
+    def test_connection(self) -> str:
+        """
+        测试领星接口连通性：查询一个不存在的订单号，接口正常返回即视为连通。
+
+        :returns: 成功消息
+        :raises LingxingApiError: 失败原因
+        """
+        data = self._post(self._build_body(["000-0000000-0000000"]))
+        if not isinstance(data, dict):
+            raise LingxingApiError("返回格式异常，无法识别")
+        if data.get("success") is False:
+            raise LingxingApiError(f"领星返回失败: {data.get('msg') or '未知错误'}")
+        if data.get("code") not in (None, 1, 0, 200):
+            raise LingxingApiError(f"领星返回异常 code={data.get('code')}: {data.get('msg', '')}")
+        return "连接成功 ✓  领星接口响应正常（auth-token 有效）"
 
     # ------------------------------------------------------------------
     def query_orders(
         self, order_ids: Iterable[str], order_status: str = "",
     ) -> dict[str, LingxingOrder]:
         """
-        批量查询订单（amzvideohelper 透传领星 order/list，服务端持有领星凭证）。
+        批量查询订单（直连领星 OrderList 接口）。
 
         :param order_ids: 订单号列表（不超过 200 个）
         :param order_status: 可选状态筛选，如 "Canceled,Pending"；空=不过滤
@@ -114,30 +178,7 @@ class LingxingApiClient:
         if not ids:
             return {}
 
-        body = self._build_body(ids, order_status)
-        url = self.settings.lingxing_order_url
-        headers = self._build_headers()
-
-        try:
-            resp = requests.post(
-                url,
-                json=body,
-                headers=headers,
-                timeout=self.settings.request_timeout_sec,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-        except requests.RequestException as exc:
-            raise LingxingApiError(self._explain_http_error(exc)) from exc
-        except ValueError as exc:
-            raise LingxingApiError(f"返回非 JSON: {exc}") from exc
-
-        # 接口原样透传领星响应：{code:1, data:{data:[...]}, success:true}
-        # 兼容可能的包装形态：{ok:true, data:<领星原始响应>}
-        if isinstance(data, dict) and "ok" in data:
-            if not data.get("ok"):
-                raise LingxingApiError(f"查询失败: {data.get('message') or data.get('msg') or '未知错误'}")
-            data = data.get("data") or {}
+        data = self._post(self._build_body(ids, order_status))
 
         if isinstance(data, dict) and data.get("success") is False:
             raise LingxingApiError(f"领星返回失败: {data.get('msg') or '未知错误'}")
@@ -182,9 +223,11 @@ class LingxingApiClient:
         except ValueError:
             detail = (resp.text or "")[:150]
         mapping = {
-            400: "服务端尚未配置领星凭证，请在 amzvideohelper 官网填写并保存",
-            401: "API Key 缺失或无效，请检查 Authorization 请求头",
-            502: "领星网关返回异常（如 auth-token 已过期），需在官网更新凭证",
+            400: "请求参数异常",
+            401: "auth-token 已失效，请在【配置】页贴入最新的 Request Headers",
+            403: "无访问权限，可能是账号或店铺权限问题",
+            404: "接口地址不存在，请检查 API 地址配置",
+            502: "领星网关异常，请稍后重试",
         }
         reason = mapping.get(code, f"HTTP {code}")
         return f"{reason}" + (f"（{detail}）" if detail else "")

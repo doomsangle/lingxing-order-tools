@@ -77,12 +77,16 @@ class AppSettings:
     # ---- 模式 ----
     mode: str = "api"                     # "api" | "browser"
 
-    # ========== 模式 1：直接 API（amzvideohelper 包装接口） ==========
+    # ========== 模式 1：直接调用领星 ERP 原始接口 ==========
     lingxing_batch_size: int = 100
-    lingxing_test_url: str = "https://amzvideohelper.top/api/erp/lingxing/test"
-    lingxing_order_url: str = "https://amzvideohelper.top/api/erp/lingxing/order/list"
-    # amzvideohelper 平台 API Key（Bearer 认证），服务端统一持有领星凭证，过期无需客户端更新
-    lingxing_api_key: str = "avk_a2e8a08d224513d12aa729a016865364"
+    lingxing_order_url: str = "https://gw.lingxingerp.com/amz-order/api/order/OrderList"
+    # 以下请求头按浏览器 F12 抓包填写，token 会过期，需在【配置】页更新
+    lingxing_auth_token: str = ""           # auth-token
+    lingxing_company_id: str = ""           # X-AK-Company-Id
+    lingxing_uid: str = ""                  # X-AK-Uid
+    lingxing_zid: str = ""                  # X-AK-Zid
+    lingxing_env_key: str = "SAAS-12"       # X-AK-ENV-KEY
+    lingxing_version: str = "3.9.3.3.0.040" # X-AK-Version
 
     # ========== 模式 2：浏览器自动化 ==========
     cdp_port: int = 9222
@@ -118,20 +122,14 @@ class AppSettings:
                 # 旧请求超时 15 / 30 秒 → 迁移到 60 秒
                 if raw.get("request_timeout_sec") in (15.0, 30.0):
                     s.request_timeout_sec = 60.0
-                # lingxing_order_url 之前被误写为浏览器页面 URL 或 amzrover → 迁移到 amzvideohelper
-                old = raw.get("lingxing_order_url", "")
-                if "erp/orderList" in old or old.startswith("https://erp.lingxing.com") or "amzrover" in old:
-                    if "erp/orderList" in old or old.startswith("https://erp.lingxing.com"):
-                        # 旧 config 里这个键存的是浏览器订单页 URL，迁移到新字段
-                        s.lingxing_order_page_url = old
+                # 历史版本把 lingxing_order_url 指向中间包装接口，统一改回领星原始接口
+                old_url = raw.get("lingxing_order_url", "")
+                if "amzvideohelper" in old_url or "amzrover" in old_url:
                     s.lingxing_order_url = cls.lingxing_order_url
-                # lingxing_test_url 同理
-                old_test = raw.get("lingxing_test_url", "")
-                if old_test and ("amzrover" in old_test or "amzvideohelper" not in old_test):
-                    s.lingxing_test_url = cls.lingxing_test_url
-                # 旧配置没有 API Key 或为空 → 回填内置 Key
-                if not s.lingxing_api_key:
-                    s.lingxing_api_key = cls.lingxing_api_key
+                if "erp/orderList" in old_url or old_url.startswith("https://erp.lingxing.com"):
+                    # 旧 config 里这个键存的是浏览器订单页 URL，迁移到浏览器字段
+                    s.lingxing_order_page_url = old_url
+                    s.lingxing_order_url = cls.lingxing_order_url
                 return s
             except (json.JSONDecodeError, TypeError):
                 backup = CONFIG_PATH.with_suffix(".json.bak")
