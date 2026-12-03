@@ -150,9 +150,43 @@ def _detect_csv_encoding(path: Path) -> str:
 
 
 # ----------------------------------------------------------------------
+_COMPAT_DONE = False
+
+
+def ensure_openpyxl_compat() -> None:
+    """
+    openpyxl 3.1 的 DataValidation 不认识 WPS / 新版 Excel 写入的 id 属性，
+    读取带下拉列表校验的表格时会抛
+    ``DataValidation.__init__() got an unexpected keyword argument 'id'``。
+    这里做一次性兼容补丁：解析时丢弃 id / uid 属性（只读场景下不影响数据）。
+    """
+    global _COMPAT_DONE
+    if _COMPAT_DONE:
+        return
+    try:
+        import inspect
+
+        from openpyxl.worksheet.datavalidation import DataValidation
+
+        if "id" not in inspect.signature(DataValidation.__init__).parameters:
+            orig_init = DataValidation.__init__
+
+            def _patched_init(self, *args, **kwargs):
+                kwargs.pop("id", None)
+                kwargs.pop("uid", None)
+                orig_init(self, *args, **kwargs)
+
+            DataValidation.__init__ = _patched_init
+    except Exception:
+        pass  # 补丁失败不影响其他格式（csv/xls）读取
+    _COMPAT_DONE = True
+
+
+# ----------------------------------------------------------------------
 def _read_xlsx_orders(path: Path) -> list[ExcelOrderRow]:
     from openpyxl import load_workbook
 
+    ensure_openpyxl_compat()
     wb = load_workbook(path, read_only=True, data_only=True)
     orders: list[ExcelOrderRow] = []
     seen_ids: set[str] = set()

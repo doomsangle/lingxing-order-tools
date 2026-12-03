@@ -12,7 +12,7 @@ from typing import Sequence
 
 from openpyxl import Workbook, load_workbook
 
-from datasource.excel_reader import ExcelOrderRow
+from datasource.excel_reader import ExcelOrderRow, ensure_openpyxl_compat
 
 
 def _read_header(path: Path) -> list | None:
@@ -20,6 +20,7 @@ def _read_header(path: Path) -> list | None:
     suffix = path.suffix.lower()
     if suffix in (".xlsx", ".xlsm"):
         try:
+            ensure_openpyxl_compat()
             wb = load_workbook(path, read_only=True, data_only=True)
             try:
                 sheet = wb.worksheets[0]
